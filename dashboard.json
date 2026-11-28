@@ -1,0 +1,4 @@
+{
+  "kpis": ["month_end_customers", "monthly_billing_total", "active_customer_rate"],
+  "trends": ["new_customers", "revenue_per_customer", "csat_satisfied_rate"]
+}

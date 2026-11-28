@@ -302,36 +302,192 @@ function renderLineage() {
   const edge = (a, b) => { const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, c = (x2 - x1) / 2;
     return `<path class="edge" d="M${x1},${y1} C${x1 + c},${y1} ${x2 - c},${y2} ${x2},${y2}"/>`; };
   let edges = "";
-  for (const m of base) for (const t of new Set((m.sources || []).map(s => s.split(".")[0]))) if (pos["t:" + t]) edges += edge(pos["t:" + t], pos["m:" + m.id]);
+  for (const m of base) for (const t of new Set((m.sources || []).map(s => s.split(".")[0]))) if (pos["t:" + t]) edges += edge(pos["t:" + t], pos["m:" + m.id]).replace('class="edge"', `class="edge" data-t="${esc(t)}"`);
   for (const m of derived) for (const id of Object.values(m.inputs || {})) if (pos["m:" + id]) edges += edge(pos["m:" + id], pos["m:" + m.id]);
-  const node = (p, cls, title, sub) => `<g class="nd ${cls}" transform="translate(${p.x},${p.y})"><rect width="${W}" height="${H}" rx="8"/><text x="12" y="20" class="n1">${esc(title)}</text><text x="12" y="37" class="n2">${esc(sub)}</text></g>`;
-  const nodes = tables.map(t => node(pos["t:" + t], "tb", t, (j => j.length > 34 ? j.slice(0, 33) + "…" : j)([...cols[t]].filter(Boolean).join(" · "))))
+  const node = (p, cls, title, sub, attrs = "") => `<g class="nd ${cls}" transform="translate(${p.x},${p.y})"${attrs}><rect width="${W}" height="${H}" rx="8"/><text x="12" y="20" class="n1">${esc(title)}</text><text x="12" y="37" class="n2">${esc(sub)}</text></g>`;
+  const nodes = tables.map(t => node(pos["t:" + t], "tb", t, (j => j.length > 34 ? j.slice(0, 33) + "…" : j)([...cols[t]].filter(Boolean).join(" · ")),
+      ` data-t="${esc(t)}" role="button" tabindex="0" aria-pressed="false" aria-label="${esc(t)} 테이블을 쓰는 지표와 각 지표의 SQL 보기"`))
     .concat(base.map(m => node(pos["m:" + m.id], "mt", m.name, `정의서 ${problems(m).length ? "미완성" : "완성"}`)))
     .concat(derived.map(m => node(pos["m:" + m.id], "dv", m.name, m.formula || "")));
-  $("#lineage").innerHTML = `<div class="scroll"><svg class="lin" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="테이블에서 지표로 가는 계보">${edges}${nodes.join("")}</svg></div>`;
+  $("#lineage").innerHTML = `<div class="scroll"><svg class="lin" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="테이블에서 지표로 가는 계보">${edges}${nodes.join("")}</svg></div>
+    <div id="lin-detail" class="lin-detail"><p class="small muted">왼쪽 테이블 상자를 누르면, 그 테이블을 쓰는 지표(소비자)마다 따로 들고 있는 SQL을 여기에 보여 줍니다.</p></div>`;
+  document.querySelectorAll(".lin .nd.tb").forEach(g => {
+    const pick = () => selectTable(g.dataset.t);
+    g.addEventListener("click", pick);
+    g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+  });
+}
+
+// 테이블 하나를 고르면: 그 테이블을 직접 쓰는 지표마다 자기 SQL을, 그 지표를 가져다 쓰는 지표는 간접 소비자로 보여 준다
+function selectTable(t) {
+  const already = document.querySelector(`.lin .nd.tb[data-t="${CSS.escape(t)}"]`)?.getAttribute("aria-pressed") === "true";
+  document.querySelectorAll(".lin .nd.tb").forEach(g => g.setAttribute("aria-pressed", String(!already && g.dataset.t === t)));
+  document.querySelectorAll(".lin .edge[data-t]").forEach(p => p.classList.toggle("on", !already && p.dataset.t === t));
+  const box = $("#lin-detail");
+  if (already) { box.innerHTML = `<p class="small muted">왼쪽 테이블 상자를 누르면, 그 테이블을 쓰는 지표(소비자)마다 따로 들고 있는 SQL을 여기에 보여 줍니다.</p>`; return; }
+
+  const direct = S.metrics.filter(m => m.kind !== "derived" && (m.sources || []).some(s => s.split(".")[0] === t));
+  const directIds = new Set(direct.map(m => m.id));
+  const indirect = S.metrics.filter(m => m.kind === "derived" && Object.values(m.inputs || {}).some(id => directIds.has(id)));
+
+  const directHtml = direct.map(m => {
+    const used = (m.sources || []).filter(s => s.split(".")[0] === t).map(s => s.split(".")[1]).filter(Boolean);
+    return `<div class="consumer">
+      <p class="c-head"><b>${esc(m.name)}</b> <code class="muted small">${esc(m.id)}</code></p>
+      <div class="chips"><span class="muted small">이 테이블에서 쓰는 컬럼</span>${used.map(c => `<span class="chip tb">${esc(c)}</span>`).join("") || `<span class="muted small">출처에 컬럼이 적혀 있지 않다</span>`}</div>
+      <p class="label">이 지표가 따로 들고 있는 SQL</p><pre>${esc(m.sql || "")}</pre>
+      <p class="small muted">정의서 파일: <code>metrics/${esc(m.file)}</code></p>
+    </div>`;
+  }).join("");
+
+  const indirectHtml = indirect.length ? `<h3>간접 소비자 — SQL 없이 위 지표를 가져다 쓴다</h3>` + indirect.map(m =>
+    `<div class="consumer"><p class="c-head"><b>${esc(m.name)}</b> <code class="muted small">${esc(m.id)}</code></p>
+      <p class="small"><code>${esc(m.formula || "")}</code> — ${Object.entries(m.inputs || {}).map(([k, id]) => `${esc(k)} = ${esc(S.byId[id]?.name || id)}`).join(" · ")}</p></div>`).join("") : "";
+
+  box.innerHTML = `<h3><code>${esc(t)}</code>를 쓰는 지표 ${direct.length}개 <span class="muted small">— 지표마다 SQL을 따로 둡니다. 테이블 조건을 바꾸면 아래 SQL을 하나씩 모두 봐야 합니다.</span></h3>
+    ${directHtml || `<p class="muted small">이 테이블을 출처로 적은 지표가 없습니다.</p>`}
+    ${indirectHtml}`;
+}
+
+// ── 대시보드 ──────────────────────────────────────────
+// 배치는 dashboard.json(지표 id 목록)에서만 읽는다. 숫자는 카드와 같은 S.series(정의서 계산 결과)를 그대로 쓴다. 여기서 SQL은 돌리지 않는다.
+async function loadDashboard() {
+  try {
+    const j = await (await fetch("dashboard.json")).json();
+    S.dash = { kpis: Array.isArray(j.kpis) ? j.kpis : [], trends: Array.isArray(j.trends) ? j.trends : [] };
+  } catch (err) {
+    S.dash = { error: `dashboard.json을 읽지 못했다: ${err.message}`, kpis: [], trends: [] };
+  }
+}
+
+const idTag = id => `<code class="def-id" title="정의서 id">${esc(id)}</code>`;
+function missingTile(id, cls) {
+  return `<div class="${cls} missing"><div class="d-head"><b>사전에 없는 지표</b>${idTag(id)}</div><p class="small muted">dashboard.json의 id «${esc(id)}»와 같은 정의서가 metrics/에 없습니다.</p></div>`;
+}
+// 한 달 값의 상태: 계산 중 · 계산 못 함 · 표시 안 함(최소 표본 미만) · 값
+function monthState(s,mo) {
+  if (!s) return { kind: "wait" };
+  if (s.error) return { kind: "error" };
+  const c = s.months[mo];
+  if (!c) return { kind: "wait" };
+  if (c.hidden) return { kind: "hidden", c };
+  return { kind: "value", c, v: c.value };
+}
+
+function kpiTile(id) {
+  const m = S.byId[id];
+  if (!m) return missingTile(id, "kpi");
+  const s = S.series[id], st = monthState(s,S.month);
+  const probs = problems(m);
+  let main, sub = "";
+  if (st.kind === "wait") main = `<span class="v none">계산 중…</span>`;
+  else if (st.kind === "error") main = `<span class="v none">계산 못 함</span>`;
+  else if (st.kind === "hidden") { main = `<span class="v none">표시 안 함</span>`; sub = `분모 ${st.c.den?.toLocaleString("ko-KR")} — 최소 표본 ${m.elements.min_sample.value.toLocaleString("ko-KR")} 미만`; }
+  else {
+    main = `<span class="v">${fmt(st.v, m)}<small>${esc(unitOf(m))}</small></span>`;
+    const i = MONTHS.indexOf(S.month);
+    const prev = i > 0 ? monthState(s,MONTHS[i - 1]) : null;
+    if (!prev) sub = `전월 비교 없음 — ${esc(S.month)}은 계산 범위(2025-01~12)의 첫 달`;
+    else if (prev.kind !== "value" || prev.v == null || st.v == null) sub = `전월(${esc(MONTHS[i - 1])}) 값이 없어 비교하지 않음`;
+    else {
+      const d = st.v - prev.v, u = unitOf(m) === "%" ? "%p" : unitOf(m);
+      sub = `전월 대비 <b class="${d > 0 ? "up" : d < 0 ? "down" : ""}">${d > 0 ? "+" : ""}${fmt(d, m)}${esc(u)}</b>`;
+    }
+    if (st.c.den != null) sub += ` · ${st.c.num.toLocaleString("ko-KR")} ÷ ${st.c.den.toLocaleString("ko-KR")}`;
+  }
+  return `<div class="kpi">
+    <div class="d-head"><b>${esc(m.name)}</b>${idTag(m.id)}</div>
+    ${main}
+    <p class="sub">${sub}</p>
+    ${probs.length ? `<span class="pill warn">정의 미완성 ${probs.length}</span>` : ""}
+  </div>`;
+}
+
+// 비율(분모가 있는) 지표는 선 + 달마다 분모, 개수 · 합계 지표는 막대. 어느 쪽인지는 계산 결과로 정한다.
+function trendChart(m, s) {
+  const vals = MONTHS.map(mo => { const st = monthState(s,mo); return st.kind === "value" ? st.v : null; });
+  const dens = MONTHS.map(mo => s.months[mo]?.den ?? null);
+  const hid = MONTHS.map(mo => !!s.months[mo]?.hidden);
+  const nums = vals.filter(v => v != null);
+  if (!nums.length) return `<p class="small muted">표시할 값이 없습니다.</p>`;
+  const ratio = hasDen(m), cur = MONTHS.indexOf(S.month);
+  const W = 560, H = ratio ? 230 : 210, L = 58, R = 10, T = 14, B = ratio ? 46 : 26;
+  let lo = ratio ? Math.min(...nums) : 0, hi = Math.max(...nums);
+  if (ratio) { const pad = (hi - lo) * 0.25 || 1; lo -= pad; hi += pad; }
+  const step = (W - L - R) / 12, cx = i => L + step * (i + 0.5);
+  const y = v => T + (1 - (v - lo) / ((hi - lo) || 1)) * (H - T - B);
+  const grid = [lo, (lo + hi) / 2, hi].map(v => `<line class="g" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="t" x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${esc(fmt(v, m))}</text>`).join("");
+  const xs = MONTHS.map((mo, i) => `<text class="t${i === cur ? " cur-t" : ""}" x="${cx(i).toFixed(1)}" y="${H - (ratio ? 28 : 8)}" text-anchor="middle">${i + 1}월</text>`).join("");
+  const denRow = ratio ? `<text class="t" x="${L - 6}" y="${H - 9}" text-anchor="end">분모</text>` + dens.map((d, i) => `<text class="t den${hid[i] ? " low" : ""}" x="${cx(i).toFixed(1)}" y="${H - 9}" text-anchor="middle">${d == null ? "—" : d.toLocaleString("ko-KR")}</text>`).join("") : "";
+  let marks;
+  if (ratio) {
+    const pts = vals.map((v, i) => v == null ? null : `${cx(i).toFixed(1)},${y(v).toFixed(1)}`).filter(Boolean).join(" ");
+    marks = `<polyline class="ln l0" points="${pts}"/>` + vals.map((v, i) => v == null ? "" : `<circle class="pt${i === cur ? " on" : ""}" cx="${cx(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${i === cur ? 5 : 3}"><title>${MONTHS[i]} ${esc(fmt(v, m))}${esc(unitOf(m))}</title></circle>`).join("");
+  } else {
+    const bw = step * 0.62;
+    marks = vals.map((v, i) => v == null ? "" : `<rect class="bar${i === cur ? " on" : ""}" x="${(cx(i) - bw / 2).toFixed(1)}" y="${y(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(y(lo) - y(v)).toFixed(1)}" rx="3"><title>${MONTHS[i]} ${esc(fmt(v, m))}${esc(unitOf(m))}</title></rect>`).join("");
+  }
+  const cv = vals[cur];
+  const label = cv == null ? "" : `<text class="vlabel" x="${cx(cur).toFixed(1)}" y="${(y(cv) - 9).toFixed(1)}" text-anchor="middle">${esc(fmt(cv, m))}</text>`;
+  return `<svg class="dchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.name)} 월별 추이">${grid}${marks}${label}${xs}${denRow}</svg>`;
+}
+
+function trendBox(id) {
+  const m = S.byId[id];
+  if (!m) return missingTile(id, "trend");
+  const s = S.series[id];
+  const probs = problems(m);
+  let body;
+  if (!s) body = `<p class="small muted">계산 중…</p>`;
+  else if (s.error) body = `<p class="small muted">계산 못 함 — ${esc(s.error)}</p>`;
+  else {
+    const st = monthState(s,S.month);
+    const now = st.kind === "value" ? `${fmt(st.v, m)}${esc(unitOf(m))}` : st.kind === "hidden" ? "표시 안 함(최소 표본 미만)" : "—";
+    const ms = m.elements?.min_sample?.value;
+    body = `<p class="small">${esc(S.month)} <b>${now}</b>${ms != null && hasDen(m) ? ` <span class="muted">· 분모 ${ms.toLocaleString("ko-KR")} 미만인 달은 값을 감춤</span>` : ""}</p>${trendChart(m, s)}`;
+  }
+  return `<div class="trend">
+    <div class="d-head"><b>${esc(m.name)}</b>${idTag(m.id)}${probs.length ? `<span class="pill warn">정의 미완성 ${probs.length}</span>` : ""}</div>
+    ${body}
+  </div>`;
+}
+
+function renderDashboard() {
+  const d = S.dash;
+  if (!d) return;
+  $("#dashboard").innerHTML = `${d.error ? `<div class="alert">${esc(d.error)}</div>` : ""}
+    <h3 class="d-sec">${esc(S.month)} 핵심 숫자</h3>
+    <div class="kpis">${d.kpis.map(kpiTile).join("") || `<p class="small muted">dashboard.json의 kpis가 비어 있습니다.</p>`}</div>
+    <h3 class="d-sec">월별 추이 <span class="muted small">2025-01 ~ 2025-12</span></h3>
+    <div class="trends">${d.trends.map(trendBox).join("") || `<p class="small muted">dashboard.json의 trends가 비어 있습니다.</p>`}</div>`;
 }
 
 // ── 시작 ─────────────────────────────────────────────
 document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", String(x === b)));
-  $("#tab-cards").hidden = b.dataset.tab !== "cards";
-  $("#tab-lineage").hidden = b.dataset.tab !== "lineage";
+  for (const t of ["dashboard", "cards", "lineage"]) $(`#tab-${t}`).hidden = b.dataset.tab !== t;
 }));
 $("#month").innerHTML = MONTHS.map(m => `<option value="${m}"${m === S.month ? " selected" : ""}>${m}</option>`).join("");
-$("#month").addEventListener("change", e => { S.month = e.target.value; renderCards(); });
+$("#month").addEventListener("change", e => { S.month = e.target.value; renderCards(); renderDashboard(); });
 
 (async () => {
   try {
     S.schema = await (await fetch("schema.json")).json();
     await loadMetrics();
+    await loadDashboard();
     renderCards();
+    renderDashboard();
     $("#engine").textContent = "데이터 엔진 준비 중…";
     await startEngine();
+    // 대시보드에 놓인 지표부터 계산한다 (회의에서 먼저 여는 화면이므로). 계산 자체는 카드와 같은 seriesOf.
+    const first = [...S.dash.kpis, ...S.dash.trends].filter(id => S.byId[id]);
+    const order = [...new Set([...first, ...S.metrics.map(m => m.id)])];
     let done = 0;
-    for (const m of S.metrics) {
-      $("#engine").textContent = `계산 중 — ${m.name} (${++done}/${S.metrics.length})`;
-      await seriesOf(m.id);
+    for (const id of order) {
+      $("#engine").textContent = `계산 중 — ${S.byId[id].name} (${++done}/${order.length})`;
+      await seriesOf(id);
       renderCards();
+      renderDashboard();
     }
     renderLineage();
     $("#engine").textContent = `준비됨 · 지표 ${S.metrics.length}개 · 불러온 테이블 ${S.loaded.size}개`;
