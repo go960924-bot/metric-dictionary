@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>상담 만족도 ERD</title>
+<style>
+  body { margin: 0; padding: 24px 16px; background: #ffffff; color: #1f2328;
+         font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; line-height: 1.6; }
+  main { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .note { color: #59636e; font-size: .9rem; margin: 0 0 20px; }
+  .diagram { overflow-x: auto; border: 1px solid #d1d9e0; border-radius: 8px; padding: 16px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: .95rem; }
+  th, td { border: 1px solid #d1d9e0; padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  code { font-family: Consolas, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1>상담 만족도 ERD</h1>
+  <p class="note">선은 컬럼 이름이 아니라 데이터 값이 실제로 이어지는지 조회해서 확인한 것만 그렸습니다. 컬럼은 키와 상담 만족도에 쓰는 것만 넣었습니다.</p>
+
+  <div class="diagram">
+<pre class="mermaid">
+erDiagram
+    customers ||--o{ support_tickets : "customer_id"
+    agents ||--|{ support_tickets : "agent_id"
+    support_tickets ||--o| csat_survey : "ticket_id"
+    customers ||--o{ csat_survey : "customer_id"
+
+    customers {
+        VARCHAR customer_id PK
+    }
+    agents {
+        VARCHAR agent_id PK
+    }
+    support_tickets {
+        VARCHAR ticket_id PK
+        VARCHAR customer_id FK
+        VARCHAR agent_id FK
+    }
+    csat_survey {
+        VARCHAR survey_id PK
+        VARCHAR ticket_id FK
+        VARCHAR customer_id FK
+        DATE survey_date "설문 날짜"
+        INTEGER csat "만족도 1~5"
+    }
+</pre>
+  </div>
+
+  <h2>테이블마다 한 행이 뜻하는 것</h2>
+  <table>
+    <thead><tr><th>테이블</th><th>한 행</th><th>행 수</th></tr></thead>
+    <tbody>
+      <tr><td><code>csat_survey</code></td><td>상담 뒤 설문 응답 1건 (문의 1건에 최대 1건)</td><td>9,687</td></tr>
+      <tr><td><code>support_tickets</code></td><td>고객 문의 1건</td><td>32,789</td></tr>
+      <tr><td><code>agents</code></td><td>상담원 1명</td><td>120</td></tr>
+      <tr><td><code>customers</code></td><td>고객 1명</td><td>50,000</td></tr>
+    </tbody>
+  </table>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: "default" });</script>
+</body>
+</html>
